@@ -1,6 +1,6 @@
 # MoreSense Perilex SmartSwitch
 
-**Make any mechanical ventilation unit with a Perilex plug smart — without cutting a single wire.**
+**Make any mechanical ventilation unit with a Perilex plug smart**
 
 The SmartSwitch is an ESP32-based adapter that sits between the Perilex wall socket and the plug of your ventilation unit (MVHR / mechanical extract unit, common in the Netherlands and Belgium). Your existing 3-position wall switch keeps working and always has priority, while you gain control via a web interface, a wireless remote, a weekly schedule, Homey, MQTT (e.g. Home Assistant) and an HTTP API.
 
