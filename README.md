@@ -68,11 +68,11 @@ See **[docs/API.md](docs/API.md)** for all endpoints, topics and payloads.
 |---|---|---|
 | [`firmware/`](firmware/) | Arduino sketch for the SmartSwitch (ESP32) and build instructions | GPL-3.0 |
 | [`docs/`](docs/) | [API documentation](docs/API.md), [Dutch user manual (PDF)](docs/MoreSense_SmartSwitch_Gebruiksaanwijzing_v1.1.83.pdf), [Home Assistant package](docs/homeassistant/) and the [scripts that generate the manual](docs/manual/) | GPL-3.0 |
-| [`hardware/`](hardware/) | License for the hardware design (schematic, PCB, BOM and enclosure not yet published) | CERN-OHL-S-2.0 |
+| [`hardware/`](hardware/) | 3D-print files (STL) for the enclosure and the MoreSense Remote, and the parts list | CERN-OHL-S-2.0 |
 
 ## Getting started
 
-1. Use an existing SmartSwitch (the hardware design files are not published yet).
+1. Print the enclosure and get the parts (see [`hardware/`](hardware/)), or use an existing SmartSwitch.
 2. Flash the firmware (see [`firmware/README.md`](firmware/README.md)).
 3. Set the **phase selector** on top of the device to match your ventilation unit (position 1 = L1, position 2 = L3).
 4. Put the wall switch in position 1, plug the ventilation unit into the SmartSwitch and the SmartSwitch into the Perilex socket.
