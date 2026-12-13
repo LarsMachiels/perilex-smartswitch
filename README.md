@@ -57,20 +57,19 @@ See **[docs/API.md](docs/API.md)** for all endpoints, topics and payloads.
 | Folder | Contents | License |
 |---|---|---|
 | [`firmware/`](firmware/) | Arduino sketch for the SmartSwitch (ESP32) and build instructions | GPL-3.0 |
-| [`docs/`](docs/) | API documentation, Dutch user manual (PDF) and the scripts that generate it | GPL-3.0 |
-| [`hardware/`](hardware/) | Schematic, PCB, BOM and enclosure | CERN-OHL-S-2.0 |
-| [`remote/`](remote/) | Firmware and hardware of the MoreSense Remote | GPL-3.0 / CERN-OHL-S-2.0 |
+| [`docs/`](docs/) | [API documentation](docs/API.md), [Dutch user manual (PDF)](docs/MoreSense_SmartSwitch_Gebruiksaanwijzing_v1.1.83.pdf), [Home Assistant package](docs/homeassistant/) and the [scripts that generate the manual](docs/manual/) | GPL-3.0 |
+| [`hardware/`](hardware/) | License for the hardware design (schematic, PCB, BOM and enclosure not yet published) | CERN-OHL-S-2.0 |
 
 ## Getting started
 
-1. Build the hardware (see [`hardware/`](hardware/)) or use an existing SmartSwitch.
+1. Use an existing SmartSwitch (the hardware design files are not published yet).
 2. Flash the firmware (see [`firmware/README.md`](firmware/README.md)).
 3. Set the **phase selector** on top of the device to match your ventilation unit (position 1 = L1, position 2 = L3).
 4. Put the wall switch in position 1, plug the ventilation unit into the SmartSwitch and the SmartSwitch into the Perilex socket.
 5. Connect to the WiFi network **`Ventilatie_Config_AP`** and enter your own WiFi credentials.
 6. Open **http://ventilatiebox.local** (or the IP address of the device).
 
-The complete step-by-step guide is in the [user manual (Dutch)](docs/manual/).
+The complete step-by-step guide is in the [user manual (Dutch, PDF)](docs/MoreSense_SmartSwitch_Gebruiksaanwijzing_v1.1.83.pdf).
 
 ## Perilex wiring in short
 
@@ -95,6 +94,6 @@ Firmware version **1.1.83** – beta. Tested on the author's own installation. F
 ## License
 
 - **Firmware, software and documentation:** [GNU GPL v3.0](LICENSE)
-- **Hardware design files** (`hardware/`, and the hardware part of `remote/`): [CERN-OHL-S v2](hardware/LICENSE)
+- **Hardware design files** (`hardware/`): [CERN-OHL-S v2](hardware/LICENSE)
 
 Copyright © 2026 Lars Machiels / MoreSense. "MoreSense" is the name of the author's project; please use a different name for derived products.
