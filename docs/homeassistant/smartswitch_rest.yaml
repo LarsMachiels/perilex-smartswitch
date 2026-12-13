@@ -1,0 +1,121 @@
+# MoreSense SmartSwitch - koppeling met Home Assistant via de HTTP-API (REST)
+# Vervang overal 192.168.1.50 door het IP-adres van uw SmartSwitch (3 keer).
+# Gebruik als package: /config/packages/smartswitch.yaml
+
+# 1. Status ophalen: elke 10 seconden /status_api uitlezen
+rest:
+  - resource: http://192.168.1.50/status_api
+    scan_interval: 10
+    timeout: 5
+    sensor:
+      - name: Ventilatie stand nummer
+        unique_id: ventilatie_rest_stand_nummer
+        value_template: "{{ value_json.speed }}"
+      - name: Ventilatie override resterend
+        unique_id: ventilatie_rest_override
+        value_template: "{{ value_json.override_remaining }}"
+        device_class: duration
+        unit_of_measurement: s
+      - name: Ventilatie volgende schakelmoment
+        unique_id: ventilatie_rest_volgende
+        value_template: "{{ value_json.next if value_json.next else 'geen' }}"
+      - name: Ventilatie laatste remote
+        unique_id: ventilatie_rest_remote
+        value_template: "{{ value_json.last_remote }}"
+      - name: Ventilatie wifi-signaal
+        unique_id: ventilatie_rest_wifi
+        value_template: "{{ value_json.rssi }}"
+    binary_sensor:
+      - name: Ventilatie weekprogramma actief
+        unique_id: ventilatie_rest_weekprogramma_actief
+        value_template: "{{ value_json.schedule == 1 }}"
+      - name: Ventilatie noodvergrendeling
+        unique_id: ventilatie_rest_noodvergrendeling
+        device_class: problem
+        value_template: "{{ value_json.lock == 1 }}"
+
+# 2. Opdrachten naar de switch sturen
+rest_command:
+  ventilatie_stand:
+    url: "http://192.168.1.50/set?speed={{ stand }}"
+    method: get
+    timeout: 5
+  ventilatie_weekprogramma:
+    url: "http://192.168.1.50/schedule_api?enable={{ aan }}"
+    method: get
+    timeout: 5
+
+# 3. Bediening in Home Assistant: ventilator, keuzelijst en schakelaar
+template:
+  - fan:
+      - name: Ventilatie
+        unique_id: ventilatie_rest_fan
+        availability: "{{ has_value('sensor.ventilatie_stand_nummer') }}"
+        state: "{{ states('sensor.ventilatie_stand_nummer') | int(0) > 0 }}"
+        percentage: >-
+          {{ (states('sensor.ventilatie_stand_nummer') | int(0) * 100 / 3)
+             | round(0) | int }}
+        speed_count: 3
+        turn_on:
+          - if:
+              - condition: template
+                value_template: "{{ percentage is not number }}"
+            then:
+              - action: rest_command.ventilatie_stand
+                data:
+                  stand: 1
+              - action: homeassistant.update_entity
+                target:
+                  entity_id: sensor.ventilatie_stand_nummer
+        turn_off:
+          - action: rest_command.ventilatie_stand
+            data:
+              stand: 0
+          - action: homeassistant.update_entity
+            target:
+              entity_id: sensor.ventilatie_stand_nummer
+        set_percentage:
+          - action: rest_command.ventilatie_stand
+            data:
+              stand: >-
+                {% set p = percentage | int(0) %}
+                {{ 0 if p == 0 else [((p * 3 / 100) | round(0) | int), 1] | max }}
+          - action: homeassistant.update_entity
+            target:
+              entity_id: sensor.ventilatie_stand_nummer
+  - select:
+      - name: Ventilatie stand
+        unique_id: ventilatie_rest_stand
+        availability: "{{ has_value('sensor.ventilatie_stand_nummer') }}"
+        options: "{{ ['UIT', 'Laag', 'Midden', 'Hoog'] }}"
+        state: >-
+          {{ ['UIT', 'Laag', 'Midden', 'Hoog']
+             [states('sensor.ventilatie_stand_nummer') | int(0)] }}
+        select_option:
+          - action: rest_command.ventilatie_stand
+            data:
+              stand: "{{ ['UIT', 'Laag', 'Midden', 'Hoog'].index(option) }}"
+          - action: homeassistant.update_entity
+            target:
+              entity_id: sensor.ventilatie_stand_nummer
+  - switch:
+      - name: Ventilatie weekprogramma
+        unique_id: ventilatie_rest_weekprogramma
+        availability: >-
+          {{ has_value('binary_sensor.ventilatie_weekprogramma_actief') }}
+        state: >-
+          {{ is_state('binary_sensor.ventilatie_weekprogramma_actief', 'on') }}
+        turn_on:
+          - action: rest_command.ventilatie_weekprogramma
+            data:
+              aan: 1
+          - action: homeassistant.update_entity
+            target:
+              entity_id: binary_sensor.ventilatie_weekprogramma_actief
+        turn_off:
+          - action: rest_command.ventilatie_weekprogramma
+            data:
+              aan: 0
+          - action: homeassistant.update_entity
+            target:
+              entity_id: binary_sensor.ventilatie_weekprogramma_actief

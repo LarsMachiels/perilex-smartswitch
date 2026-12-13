@@ -16,7 +16,7 @@
 #include <sys/time.h>
 
 // --- Milestone 4+ Versie ---
-#define FIRMWARE_VERSION "1.1.82"
+#define FIRMWARE_VERSION "1.1.83"
 #define MAX_REMOTES 20
 
 // --- Pin Configuratie ---
@@ -84,6 +84,19 @@ char mqtt_state_topic[64] = "ventilatie/state";
 char mqtt_command_topic[64] = "ventilatie/command";
 char last_change_time[30] = "Nooit";
 unsigned long lastMqttAttempt = 0;
+
+// Home Assistant MQTT discovery
+#define HA_PREFIX "homeassistant"
+bool ha_discovery = true;                  // Aan: SmartSwitch meldt zich automatisch aan bij Home Assistant
+volatile bool ha_discovery_req = false;    // Gezet bij (her)verbinden of als Home Assistant opnieuw start
+char dev_uid[13] = "";                     // MAC-adres zonder dubbele punten, uniek per apparaat
+char mqtt_avail_topic[48] = "";            // "online"/"offline" (offline via MQTT Last Will)
+int lastOnSpeed = 1;                       // Stand bij "aan" vanuit Home Assistant
+struct HaEntity { const char* component; const char* object; };
+const HaEntity HA_ENTITIES[] = {
+  {"fan", "fan"}, {"select", "stand"}, {"switch", "schedule"},
+  {"binary_sensor", "lock"}, {"sensor", "override"}, {"sensor", "last_change"}
+};
 
 // WiFi
 bool wifi_change_pending = false;
@@ -201,6 +214,7 @@ String getSignalFullStatus();
 void setVentilationSpeed(int speed, String source);
 void publishMQTTStatus();
 void doPublishMQTT();
+void publishHADiscovery();
 void mqttCallback(char* topic, byte* payload, unsigned int length);
 void onDimChange();
 void backgroundTask(void * pvParameters);
@@ -376,15 +390,33 @@ void backgroundTask(void * pvParameters) {
           mqtt_is_connected = false;
           if (millis() - lastMqttAttempt > 15000) {
             lastMqttAttempt = millis();
-            if (mqttClient.connect(("VentBox-" + String(WiFi.macAddress())).c_str(), mqtt_user, mqtt_pass)) {
+            if (dev_uid[0] == '\0') {
+              String mac = WiFi.macAddress(); mac.replace(":", ""); mac.toLowerCase();
+              strncpy(dev_uid, mac.c_str(), 12); dev_uid[12] = '\0';
+              snprintf(mqtt_avail_topic, sizeof(mqtt_avail_topic), "smartswitch/%s/status", dev_uid);
+            }
+            // Last Will: de broker meldt "offline" als de verbinding wegvalt.
+            if (mqttClient.connect(("VentBox-" + String(WiFi.macAddress())).c_str(), mqtt_user, mqtt_pass,
+                                   mqtt_avail_topic, 0, true, "offline")) {
+              mqttClient.publish(mqtt_avail_topic, "online", true);
               mqttClient.subscribe(mqtt_command_topic);
+              mqttClient.subscribe(HA_PREFIX "/status");   // Home Assistant herstart -> discovery opnieuw sturen
+              ha_discovery_req = true;
               mqtt_publish_req = true;
             }
           }
         } else {
           mqtt_is_connected = true;
           mqttClient.loop();
+          // Status ook publiceren als de override afloopt, en elke minuut (resterende tijd in Home Assistant).
+          static unsigned long lastPeriodicPublish = 0;
+          static bool lastOverrideActive = false;
+          bool overrideActive = getOverrideRemainingSeconds() > 0;
+          if (overrideActive != lastOverrideActive || millis() - lastPeriodicPublish > 60000) {
+            lastOverrideActive = overrideActive; lastPeriodicPublish = millis(); mqtt_publish_req = true;
+          }
           // Alleen deze taak gebruikt mqttClient; andere taken zetten alleen een vlag.
+          if (ha_discovery_req) { ha_discovery_req = false; publishHADiscovery(); }
           if (mqtt_publish_req) { mqtt_publish_req = false; doPublishMQTT(); }
         }
       }
@@ -425,6 +457,8 @@ void loadSettings() {
     }
     String sw = file.readStringUntil('\n'); sw.trim();
     swap_mid_high = (sw == "1" || sw == "132");   // "132" = instelling uit firmware 1.1.80
+    String hd = file.readStringUntil('\n'); hd.trim();
+    if (hd.length() > 0) ha_discovery = (hd == "1");   // Ontbreekt in oudere config: standaard aan
     if (h.length() > 0) h.toCharArray(custom_hostname, 40);
     if (m.length() > 0) manual_override_minutes = m.toInt();
     if (hy.length() > 0) homey_enabled = (hy == "1");
@@ -461,6 +495,7 @@ void saveSettings() {
   file.println(LxPermanent);
   file.println(ntp_server1); file.println(ntp_server2); file.println(tz_info); file.println(tz_name);
   file.println(swap_mid_high ? "1" : "0");
+  file.println(ha_discovery ? "1" : "0");
   file.close();
   File f2 = LittleFS.open("/remotes.txt", "w");
   for(int i=0; i<MAX_REMOTES; i++) { if (pairedRemotes[i].length() > 0) f2.println(pairedRemotes[i]); }
@@ -727,6 +762,7 @@ void setVentilationSpeed(int speed, String source) {
   }
   applyRelays(r1, r2, r3);
   currentSpeed = speed;
+  if (speed > 0) lastOnSpeed = speed;
   if (speedMutex) xSemaphoreGive(speedMutex);
   updateTimestamp(); homey_update_req = true; publishMQTTStatus();
 }
@@ -745,7 +781,13 @@ void doPublishMQTT() {
 }
 
 void mqttCallback(char* topic, byte* payload, unsigned int length) {
-  if (emergency_lock) return;
+  // Home Assistant is (opnieuw) gestart: discovery en status opnieuw sturen
+  if (strcmp(topic, HA_PREFIX "/status") == 0) {
+    if (length == 6 && memcmp(payload, "online", 6) == 0) { ha_discovery_req = true; mqtt_publish_req = true; }
+    return;
+  }
+  // Genegeerde opdracht: status opnieuw sturen, zodat Home Assistant de echte stand terugzet.
+  if (emergency_lock) { mqtt_publish_req = true; return; }
   StaticJsonDocument<256> doc;
   if (deserializeJson(doc, payload, length)) return;
   // {"schedule": true/false} zet het weekprogramma aan of uit
@@ -754,11 +796,113 @@ void mqttCallback(char* topic, byte* payload, unsigned int length) {
     scheduleSaveReq = true;              // Opslaan + huidig schakelmoment toepassen gebeurt in loop()
     mqtt_publish_req = true;
   }
+  // {"state": "ON"/"OFF"} (Home Assistant fan): aan = laatst gebruikte stand
+  if (doc["state"].is<const char*>()) {
+    const char* st = doc["state"];
+    if (getOverrideRemainingSeconds() > 0) { mqtt_publish_req = true; return; }
+    if (strcasecmp(st, "OFF") == 0) setVentilationSpeed(0, "mqtt");
+    else if (strcasecmp(st, "ON") == 0 && currentSpeed == 0) setVentilationSpeed(lastOnSpeed, "mqtt");
+  }
   if (doc.containsKey("speed") && doc["speed"].is<int>()) {   // Geen tekst als "high" -> anders 0 = UIT
-    int target = doc["speed"]; if (getOverrideRemainingSeconds() > 0) return;
+    int target = doc["speed"];
+    if (getOverrideRemainingSeconds() > 0) { mqtt_publish_req = true; return; }
     if (target >= 0 && target <= 3) setVentilationSpeed(target, "mqtt");
   }
 }
+
+// ==================== HOME ASSISTANT MQTT DISCOVERY ====================
+// Publiceert (retained) de configuratie onder homeassistant/<component>/<uid>/<object>/config.
+// Home Assistant maakt daarmee automatisch één apparaat met alle entiteiten aan.
+bool haPublish(const HaEntity& e, JsonDocument* doc) {
+  String topic = String(HA_PREFIX) + "/" + e.component + "/" + dev_uid + "/" + e.object + "/config";
+  if (!doc) return mqttClient.publish(topic.c_str(), "", true);   // Leeg + retained = entiteit verwijderen
+  String out; serializeJson(*doc, out);
+  bool ok = mqttClient.publish(topic.c_str(), out.c_str(), true);
+  if (!ok) Serial.printf("HA discovery mislukt: %s (%u bytes)\n", topic.c_str(), out.length());
+  return ok;
+}
+
+void haCommon(JsonDocument& doc, const HaEntity& e, const char* name) {
+  doc.clear();
+  if (name) doc["name"] = name; else doc["name"] = nullptr;   // null = naam van het apparaat
+  doc["unique_id"] = String(dev_uid) + "_" + e.object;
+  doc["availability_topic"] = mqtt_avail_topic;
+  doc["state_topic"] = mqtt_state_topic;
+  JsonObject dev = doc.createNestedObject("device");
+  dev.createNestedArray("identifiers").add(dev_uid);
+  dev["name"] = custom_hostname;
+  dev["manufacturer"] = "MoreSense";
+  dev["model"] = "SmartSwitch";
+  dev["sw_version"] = FIRMWARE_VERSION;
+  dev["configuration_url"] = "http://" + WiFi.localIP().toString() + "/";
+}
+
+void publishHADiscovery() {
+  if (!mqttClient.connected() || dev_uid[0] == '\0') return;
+  if (!ha_discovery) {   // Uitgeschakeld: eerder aangemaakte entiteiten weer verwijderen
+    for (const HaEntity& e : HA_ENTITIES) haPublish(e, nullptr);
+    return;
+  }
+  DynamicJsonDocument doc(1536);
+
+  // Ventilator: aan/uit + 3 standen (Laag/Midden/Hoog = 33/66/100%)
+  haCommon(doc, HA_ENTITIES[0], nullptr);
+  doc["icon"] = "mdi:fan";
+  doc["command_topic"] = mqtt_command_topic;
+  doc["command_template"] = "{\"state\":\"{{ value }}\"}";
+  doc["state_value_template"] = "{{ 'ON' if value_json.speed > 0 else 'OFF' }}";
+  doc["percentage_state_topic"] = mqtt_state_topic;
+  doc["percentage_value_template"] = "{{ value_json.speed }}";
+  doc["percentage_command_topic"] = mqtt_command_topic;
+  doc["percentage_command_template"] = "{\"speed\":{{ value }}}";
+  doc["speed_range_min"] = 1;
+  doc["speed_range_max"] = 3;
+  haPublish(HA_ENTITIES[0], &doc);
+
+  // Stand als keuzelijst (handig in automatiseringen)
+  haCommon(doc, HA_ENTITIES[1], "Stand");
+  doc["icon"] = "mdi:fan-speed-2";
+  doc["command_topic"] = mqtt_command_topic;
+  JsonArray opts = doc.createNestedArray("options");
+  for (int i = 0; i < 4; i++) opts.add(SPEED_NAME[i]);
+  doc["value_template"] = "{{ ['UIT','Laag','Midden','Hoog'][value_json.speed | int(0)] }}";
+  doc["command_template"] = "{% set m = {'UIT':0,'Laag':1,'Midden':2,'Hoog':3} %}{\"speed\":{{ m[value] }}}";
+  haPublish(HA_ENTITIES[1], &doc);
+
+  // Weekprogramma aan/uit
+  haCommon(doc, HA_ENTITIES[2], "Weekprogramma");
+  doc["icon"] = "mdi:calendar-clock";
+  doc["command_topic"] = mqtt_command_topic;
+  doc["payload_on"] = "{\"schedule\":true}";
+  doc["payload_off"] = "{\"schedule\":false}";
+  doc["state_on"] = "ON";
+  doc["state_off"] = "OFF";
+  doc["value_template"] = "{{ 'ON' if value_json.schedule else 'OFF' }}";
+  haPublish(HA_ENTITIES[2], &doc);
+
+  // Noodvergrendeling (spanning op L1, L2 en L3 tegelijk)
+  haCommon(doc, HA_ENTITIES[3], "Noodvergrendeling");
+  doc["device_class"] = "problem";
+  doc["entity_category"] = "diagnostic";
+  doc["value_template"] = "{{ 'ON' if value_json.lock else 'OFF' }}";
+  haPublish(HA_ENTITIES[3], &doc);
+
+  // Resterende tijd van de handmatige bediening (override)
+  haCommon(doc, HA_ENTITIES[4], "Override resterend");
+  doc["icon"] = "mdi:timer-outline";
+  doc["device_class"] = "duration";
+  doc["unit_of_measurement"] = "s";
+  doc["value_template"] = "{{ value_json.override_remaining }}";
+  haPublish(HA_ENTITIES[4], &doc);
+
+  // Tijdstip van de laatste standwijziging
+  haCommon(doc, HA_ENTITIES[5], "Laatste wijziging");
+  doc["icon"] = "mdi:clock-outline";
+  doc["entity_category"] = "diagnostic";
+  doc["value_template"] = "{{ value_json.last_change }}";
+  haPublish(HA_ENTITIES[5], &doc);
+}
+// ==================== EINDE HOME ASSISTANT ====================
 
 void onDimChange() {
   if (emergency_lock) { homey_update_req = true; return; }
@@ -994,7 +1138,8 @@ void handleSetup() {
   html += "<div class='card'><h2>MQTT</h2><form action='/save_mqtt' method='POST'><label class='flex-row'><span>MQTT Actief</span><input type='checkbox' name='me' value='1' " + String(mqtt_enabled?"checked":"") + " style='width:24px; height:24px;'></label>";
   html += "Server:<input name='ms' maxlength='39' value='" + htmlEscape(String(mqtt_server)) + "'>Poort:<input name='mp' type='number' value='" + String(mqtt_port) + "'>User:<input name='mu' maxlength='39' value='" + htmlEscape(String(mqtt_user)) + "'>";
   html += "Pass:<input name='mw' type='password' maxlength='39' value='' placeholder='" + String(strlen(mqtt_pass) > 0 ? "(ongewijzigd laten)" : "") + "'>";
-  html += "State Topic:<input type='text' name='mst' maxlength='63' value='" + htmlEscape(String(mqtt_state_topic)) + "'>Command Topic:<input type='text' name='mct' maxlength='63' value='" + htmlEscape(String(mqtt_command_topic)) + "'><input type='submit' value='MQTT Opslaan' class='btn'></form></div>";
+  html += "State Topic:<input type='text' name='mst' maxlength='63' value='" + htmlEscape(String(mqtt_state_topic)) + "'>Command Topic:<input type='text' name='mct' maxlength='63' value='" + htmlEscape(String(mqtt_command_topic)) + "'>";
+  html += "<label class='flex-row'><span>Home Assistant discovery</span><input type='checkbox' name='hd' value='1' " + String(ha_discovery?"checked":"") + " style='width:24px; height:24px;'></label><input type='submit' value='MQTT Opslaan' class='btn'></form></div>";
   html += "<div class='card'><h2>WiFi Wijzigen</h2><form action='/save_wifi' method='POST'>Netwerk:<select name='ssid'>";
   for (int i = 0; i < n; ++i) { String s = WiFi.SSID(i); html += "<option value='" + htmlEscape(s) + "'" + (s==currentSSID?" selected":"") + ">" + htmlEscape(s) + "</option>"; }
   html += "</select>Wachtwoord:<input type='password' name='pass'><input type='submit' value='Verbinden' class='btn'></form></div>";
@@ -1090,6 +1235,7 @@ void setup() {
 
   if (esp_now_init() == ESP_OK) { esp_now_register_recv_cb(OnDataRecv); }
   mqttClient.setCallback(mqttCallback);
+  mqttClient.setBufferSize(1536);            // Discovery-berichten zijn groter dan de standaard 256 bytes
   if (mqtt_enabled) mqttClient.setServer(mqtt_server, mqtt_port);
 
   server.on("/", []() { if(server.hasArg("pair")) { pairingMode = true; pairingTimeout = millis() + 120000; } server.send(200, "text/html; charset=utf-8", index_html); });
@@ -1121,6 +1267,7 @@ void setup() {
     if (server.arg("mw").length() > 0) { strncpy(mqtt_pass, server.arg("mw").c_str(), 39); mqtt_pass[39] = '\0'; }   // Leeg = ongewijzigd
     strncpy(mqtt_state_topic, server.arg("mst").c_str(), 63); mqtt_state_topic[63] = '\0';
     strncpy(mqtt_command_topic, server.arg("mct").c_str(), 63); mqtt_command_topic[63] = '\0';
+    ha_discovery = server.hasArg("hd");
     saveSettings(); sendRedirect("MQTT opgeslagen. Herstarten...", 3000); delay(500); ESP.restart();
   });
   server.on("/save_time", HTTP_POST, [](){

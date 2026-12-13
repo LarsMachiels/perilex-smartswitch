@@ -35,7 +35,7 @@ The SmartSwitch is an ESP32-based adapter that sits between the Perilex wall soc
 
 ### Smart home integration
 - **Homey Pro** via Homeyduino (dim slider: 0 % = off, 1–33 % low, 34–66 % medium, 67–100 % high).
-- **MQTT** with JSON state and commands — works with Home Assistant and others.
+- **MQTT** with JSON state and commands — works with Home Assistant (auto-discovery) and others. A ready-made REST package for Home Assistant is in [`docs/homeassistant/`](docs/homeassistant/).
 - **HTTP API** for setting the speed, reading the status and controlling the schedule.
 
 See **[docs/API.md](docs/API.md)** for all endpoints, topics and payloads.
@@ -84,7 +84,7 @@ Always check the Perilex connection diagram in the manual of your own ventilatio
 
 ## Project status
 
-Firmware version **1.1.82** – beta. Tested on the author's own installation. Feedback, issues and pull requests are welcome.
+Firmware version **1.1.83** – beta. Tested on the author's own installation. Feedback, issues and pull requests are welcome.
 
 ## Safety
 
