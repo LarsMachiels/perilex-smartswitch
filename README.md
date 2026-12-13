@@ -4,6 +4,11 @@
 
 The SmartSwitch is an ESP32-based adapter that sits between the Perilex wall socket and the plug of your ventilation unit (MVHR / mechanical extract unit, common in the Netherlands and Belgium). Your existing 3-position wall switch keeps working and always has priority, while you gain control via a web interface, a wireless remote, a weekly schedule, Homey, MQTT (e.g. Home Assistant) and an HTTP API.
 
+<p align="center">
+  <img src="docs/images/product_overview.png" width="330" alt="SmartSwitch with Perilex cable and plug">
+  <img src="docs/images/product_angle.png" width="330" alt="SmartSwitch seen at an angle">
+</p>
+
 > ⚠️ **Mains voltage.** This device switches 230 V AC. Building, modifying or opening it is at your own risk. See [Safety](#safety).
 
 <p align="center">
@@ -14,9 +19,14 @@ The SmartSwitch is an ESP32-based adapter that sits between the Perilex wall soc
 ## Features
 
 ### Works with common brands
-- **Phase selector switch** on top of the device for the permanent phase: position 1 = **L1** (e.g. Itho Daalderop, Duco), position 2 = **L3** (e.g. Orcon, Zehnder). It guarantees the SmartSwitch is always powered and that two phases can never be connected to each other.
+- **Phase selector switch** on top of the device for the permanent phase: position 1 = **L1** (e.g. Itho Daalderop, Duco), position 2 = **L3** (e.g. Orcon, Zehnder), middle position 0 = completely off. It guarantees the SmartSwitch is always powered and that two phases can never be connected to each other.
 - **Automatic L1/L3 detection** on first start (wall switch in position 1). Can be changed in the settings (*Type Box*).
 - **Miswired wall switch?** (position 2 = high, position 3 = medium) One checkbox swaps medium and high — no rewiring needed.
+
+<p align="center">
+  <img src="docs/images/product_front.png" width="230" alt="Front: input LEDs, output socket and status LEDs">
+  <img src="docs/images/product_top.png" width="320" alt="Top: fuse holder, phase selector I/0/II and cable gland">
+</p>
 
 ### Control
 - Speeds **OFF, Low, Medium, High** — the unit can be switched off completely.
